@@ -135,7 +135,7 @@ struct OpportunitiesView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .overlay { stateOverlay }
-            .safeAreaInset(edge: .top, spacing: 0) { filters }
+            .safeAreaInset(edge: .top, spacing: 0) { if !store.items.isEmpty { filters } }
             .navigationTitle("Příležitosti")
             .searchable(text: $store.query, prompt: "Firma, role, stack…")
             .toolbar {
@@ -426,11 +426,14 @@ struct JournalView: View {
                         }
                         if let ai = entry.ai_summary {
                             Text(ai).font(.subheadline).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
                                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
                     .padding(.vertical, 6)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Theme.line)
                 }
@@ -524,6 +527,7 @@ struct InboxView: View {
                         Text(entry.text ?? entry.link ?? "").font(.body).lineLimit(3)
                     }
                     .padding(.vertical, 6)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Theme.line)
                 }
