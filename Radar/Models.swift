@@ -56,6 +56,7 @@ struct Opportunity: Codable, Identifiable, Hashable {
     var payHigh: Double { pay?.hi ?? 0 }
 
     var workModeLabel: String? {
+        if let loc = location?.lowercased(), let mode = work_mode, loc.contains(mode) { return nil }
         switch work_mode {
         case "remote": return "remote"
         case "hybrid": return "hybrid"

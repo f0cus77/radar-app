@@ -44,7 +44,7 @@ jobs:
           APP=$(find build/sim -path "*Debug-iphonesimulator/Radar.app" -maxdepth 5 | head -1)
           xcrun simctl install "$DEV" "$APP"
           mkdir -p shots
-          for s in list detail login; do
+          for s in list detail journal empty error loading login; do
             xcrun simctl launch --terminate-running-process "$DEV" app.radar.lov -demo -screen $s
             sleep 8
             xcrun simctl io "$DEV" screenshot "shots/$s.png"

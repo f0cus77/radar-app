@@ -16,18 +16,20 @@ struct RadarApp: App {
 
 struct RootView: View {
     @EnvironmentObject var store: Store
+    @State private var tab = ProcessInfo.processInfo.arguments.contains("journal") ? 1 : 0
 
     var body: some View {
         Group {
             if store.demoScreen == "login" || (!store.demo && !store.signedIn) {
                 LoginView()
             } else {
-                TabView {
-                    Tab("Příležitosti", systemImage: "scope") { OpportunitiesView() }
-                    Tab("Deník", systemImage: "book.closed") { JournalView() }
-                    Tab("Doručené", systemImage: "tray") { InboxView() }
+                TabView(selection: $tab) {
+                    Tab("Příležitosti", systemImage: "scope", value: 0) { OpportunitiesView() }
+                    Tab("Deník", systemImage: "book.closed", value: 1) { JournalView() }
+                    Tab("Doručené", systemImage: "tray", value: 2) { InboxView() }
                         .badge(store.inbox.count)
                 }
+                .sensoryFeedback(.selection, trigger: tab)
                 .task { await store.load() }
             }
         }
@@ -202,6 +204,12 @@ struct OpportunitiesView: View {
             } actions: {
                 Button("Zkusit znovu") { Task { await store.load() } }.glassButton()
             }
+        } else if !store.loading && store.items.isEmpty {
+            ContentUnavailableView {
+                Label("Zatím žádné příležitosti", systemImage: "scope")
+            } description: {
+                Text("Sem se propíšou práce, klienti a nápady z Leady. Něco zajímavého jsi viděl? Zapiš to do Deníku a AI z toho udělá kartu.")
+            }
         } else if !store.loading && store.visible.isEmpty {
             ContentUnavailableView {
                 Label(store.query.isEmpty ? "Tady nic není" : "Nic nenašel", systemImage: "scope")
@@ -272,7 +280,7 @@ struct DetailView: View {
                             Text(item.pay?.range ?? "neuvedeno").font(Theme.mono(22, .semibold))
                             Text(payKind(item)).font(.footnote).foregroundStyle(.secondary)
                         }
-                        if let salary = item.salary, salary != item.pay?.range {
+                        if let salary = item.salary, salary != "neuvedeno", salary != item.pay?.range {
                             Text("Inzerát: \(salary)").font(.footnote).foregroundStyle(.secondary)
                         }
                         FitStrip(item: item)
@@ -316,29 +324,13 @@ struct DetailView: View {
                         }
                     }
 
-                    VStack(spacing: 10) {
-                        if let url = item.url.flatMap(URL.init(string:)) {
-                            Link(destination: url) {
-                                Label("Otevřít inzerát", systemImage: "arrow.up.right").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                            }
-                            .glassButton(prominent: true)
-                            .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
-                        }
-                        if let url = item.company_url.flatMap(URL.init(string:)) {
-                            Link(destination: url) {
-                                Label("Web firmy", systemImage: "globe").frame(maxWidth: .infinity).padding(.vertical, 4)
-                            }
-                            .glassButton()
-                            .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
-                        }
-                    }
-                    .controlSize(.large)
-                    .padding(.top, 4)
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
             }
             .background(Theme.bg)
+            .safeAreaInset(edge: .bottom, spacing: 0) { actions(item) }
+            .toolbar(.hidden, for: .tabBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -350,6 +342,30 @@ struct DetailView: View {
                 }
             }
         }
+    }
+
+    private func actions(_ item: Opportunity) -> some View {
+        HStack(spacing: 10) {
+            if let url = item.company_url.flatMap(URL.init(string:)) {
+                Link(destination: url) {
+                    Image(systemName: "globe").font(.headline).frame(width: 30).padding(.vertical, 6)
+                }
+                .glassButton()
+                .accessibilityLabel("Web firmy")
+                .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
+            }
+            if let url = item.url.flatMap(URL.init(string:)) {
+                Link(destination: url) {
+                    Label("Otevřít inzerát", systemImage: "arrow.up.right").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .glassButton(prominent: true)
+                .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
+            }
+        }
+        .controlSize(.large)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
     private func payKind(_ item: Opportunity) -> String {

@@ -80,8 +80,12 @@ final class Store: ObservableObject {
 
     func load() async {
         if demo {
-            items = DemoData.opportunities
-            journal = DemoData.journal
+            switch demoScreen {
+            case "empty": items = []; journal = []
+            case "error": items = []; error = "Server neodpověděl. Zkontroluj připojení a stáhni seznam dolů."
+            case "loading": items = []; loading = true
+            default: items = DemoData.opportunities; journal = DemoData.journal
+            }
             return
         }
         guard API.shared.isSignedIn else { signedIn = false; return }
