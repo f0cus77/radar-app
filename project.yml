@@ -1,0 +1,35 @@
+# Radar – nativní SwiftUI appka (lov práce, klientů a příležitostí + deník).
+# Xcode projekt se generuje na cloudovém Macu: xcodegen generate (Windows Xcode nemá).
+name: Radar
+options:
+  bundleIdPrefix: app.radar
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Radar:
+    type: application
+    platform: iOS
+    sources: [Radar]
+    info:
+      path: Radar/Info.plist
+      properties:
+        CFBundleDisplayName: Radar
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: ""
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        CADisableMinimumFrameDurationOnPhone: true
+        NSPhotoLibraryUsageDescription: Radar potřebuje přístup k fotkám, abys mohl do deníku přidat screenshot.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.radar.lov
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
