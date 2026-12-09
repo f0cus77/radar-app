@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 @main
 struct RadarApp: App {
@@ -16,11 +17,17 @@ struct RadarApp: App {
 
 struct RootView: View {
     @EnvironmentObject var store: Store
-    @State private var tab = ProcessInfo.processInfo.arguments.contains("journal") ? 1 : 0
+    @Environment(\.scenePhase) private var phase
+    @State private var tab: Int = {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("journal") ? 1 : args.contains("inbox") ? 2 : 0
+    }()
 
     var body: some View {
         Group {
-            if store.demoScreen == "login" || (!store.demo && !store.signedIn) {
+            if store.demoScreen == "share" {
+                ShareView(model: DemoData.shareModel())
+            } else if store.demoScreen == "login" || (!store.demo && !store.signedIn) {
                 LoginView()
             } else {
                 TabView(selection: $tab) {
@@ -31,6 +38,8 @@ struct RootView: View {
                 }
                 .sensoryFeedback(.selection, trigger: tab)
                 .task { await store.load() }
+                .task { await store.pollWhileWaiting() }
+                .onChange(of: phase) { _, now in if now == .active { Task { await store.load() } } }
             }
         }
         .animation(.snappy, value: store.signedIn)
@@ -106,6 +115,7 @@ struct LoginView: View {
 
 struct OpportunitiesView: View {
     @EnvironmentObject var store: Store
+    @Namespace private var zoom
     @State private var path: [Opportunity] = []
 
     var body: some View {
@@ -114,6 +124,7 @@ struct OpportunitiesView: View {
                 ForEach(store.visible) { item in
                     NavigationLink(value: item) {
                         OpportunityRow(item: item)
+                            .matchedTransitionSource(id: item.id, in: zoom)
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Theme.line)
@@ -156,6 +167,7 @@ struct OpportunitiesView: View {
             .refreshable { await store.load() }
             .navigationDestination(for: Opportunity.self) { item in
                 DetailView(id: item.id)
+                    .navigationTransition(.zoom(sourceID: item.id, in: zoom))
             }
             .sensoryFeedback(.selection, trigger: store.filter)
             .sensoryFeedback(.selection, trigger: store.sort)
@@ -195,7 +207,7 @@ struct OpportunitiesView: View {
 
     @ViewBuilder private var stateOverlay: some View {
         if store.loading && store.items.isEmpty {
-            ProgressView().controlSize(.large)
+            SkeletonList()
         } else if let error = store.error, store.items.isEmpty {
             ContentUnavailableView {
                 Label("Nepovedlo se načíst", systemImage: "wifi.exclamationmark")
@@ -217,6 +229,29 @@ struct OpportunitiesView: View {
                 Text(store.query.isEmpty ? "V tomhle filtru zatím nic. Nové věci přidáš v Deníku." : "Zkus jiné slovo nebo jiný filtr.")
             }
         }
+    }
+}
+
+/// Načítání ve tvaru seznamu (ne kolečko uprostřed).
+struct SkeletonList: View {
+    @State private var dim = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(DemoData.opportunities.prefix(4)) { item in
+                OpportunityRow(item: item)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 20)
+            }
+            Spacer()
+        }
+        .redacted(reason: .placeholder)
+        .opacity(dim ? 0.35 : 0.7)
+        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
+        .onAppear { dim = true }
+        .allowsHitTesting(false)
+        .accessibilityLabel("Načítám příležitosti")
     }
 }
 
@@ -260,7 +295,7 @@ struct OpportunityRow: View {
 struct DetailView: View {
     @EnvironmentObject var store: Store
     let id: UUID
-    @State private var copied = false
+    @State private var addingNote = false
 
     private var item: Opportunity? { store.items.first { $0.id == id } }
 
@@ -287,6 +322,20 @@ struct DetailView: View {
                     }
 
                     statusMenu(item)
+
+                    if let next = item.ai_next, !next.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: "arrow.turn.down.right").foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("DALŠÍ KROK").font(Theme.mono(11)).foregroundStyle(.secondary)
+                                Text(next).font(.body)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.accent.opacity(0.25)) }
+                    }
 
                     if let summary = item.ai_summary ?? item.summary {
                         section("O čem to je") { Text(summary).font(.body) }
@@ -324,10 +373,24 @@ struct DetailView: View {
                         }
                     }
 
+                    section("Deník") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(store.entries(for: item.id)) { entry in
+                                JournalRow(entry: entry, showOpportunity: false)
+                                Divider().overlay(Theme.line)
+                            }
+                            Button { Haptics.tap(); addingNote = true } label: {
+                                Label("Přidat poznámku nebo screenshot", systemImage: "plus").font(.subheadline.weight(.medium))
+                            }
+                            .glassButton()
+                            .padding(.top, 4)
+                        }
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
             }
+            .sheet(isPresented: $addingNote) { AddEntryView(opportunity: item.id) }
             .background(Theme.bg)
             .safeAreaInset(edge: .bottom, spacing: 0) { actions(item) }
             .toolbar(.hidden, for: .tabBar)
@@ -337,6 +400,7 @@ struct DetailView: View {
                     Button { Haptics.medium(); store.toggleStar(item) } label: {
                         Image(systemName: item.starred ? "star.fill" : "star")
                             .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: item.starred)
                     }
                     .tint(item.starred ? Theme.accent : .primary)
                 }
@@ -413,42 +477,28 @@ struct JournalView: View {
         NavigationStack {
             List {
                 ForEach(store.journal) { entry in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(entry.created_at.map { $0.formatted(.dateTime.day().month(.wide).hour().minute().locale(Locale(identifier: "cs_CZ"))) } ?? "")
-                                .font(Theme.mono(11)).foregroundStyle(.secondary)
-                            Spacer()
-                            aiBadge(entry.ai_status)
+                    JournalRow(entry: entry)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(Theme.line)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { Haptics.medium(); store.deleteJournal(entry) } label: {
+                                Label("Smazat", systemImage: "trash")
+                            }
                         }
-                        if let text = entry.text, !text.isEmpty { Text(text).font(.body) }
-                        if let link = entry.link, let url = URL(string: link) {
-                            Link(link, destination: url).font(.footnote).lineLimit(1)
-                        }
-                        if let ai = entry.ai_summary {
-                            Text(ai).font(.subheadline).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(Theme.line)
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .overlay {
-                if store.journal.isEmpty {
+                if store.journal.isEmpty && !store.loading {
                     ContentUnavailableView {
                         Label("Deník je prázdný", systemImage: "book.closed")
                     } description: {
-                        Text("Zapiš sem odkaz, nápad nebo firmu, kterou jsi viděl. AI to pak projde.")
+                        Text("Zapiš sem odkaz, screenshot nebo firmu, kterou jsi viděl. Z jiné appky to pošleš přes Sdílet → Radar.")
                     } actions: {
-                        Button("Přidat záznam") { adding = true }.glassButton(prominent: true)
+                        Button("Přidat záznam") { Haptics.tap(); adding = true }.glassButton(prominent: true)
                     }
                 }
             }
@@ -456,6 +506,7 @@ struct JournalView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Haptics.tap(); adding = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Nový záznam")
                 }
             }
             .sheet(isPresented: $adding) { AddEntryView() }
@@ -464,10 +515,114 @@ struct JournalView: View {
     }
 }
 
+struct JournalRow: View {
+    @EnvironmentObject var store: Store
+    let entry: JournalEntry
+    var showOpportunity = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(entry.created_at.map(relative) ?? "")
+                    .font(Theme.mono(11)).foregroundStyle(.secondary)
+                Spacer()
+                aiBadge(entry.ai_status)
+            }
+            if let text = entry.text, !text.isEmpty { Text(text).font(.body) }
+            if let link = entry.link, !link.isEmpty, let url = URL(string: link) {
+                Link(destination: url) {
+                    Label(url.host() ?? link, systemImage: "link").font(.footnote).lineLimit(1)
+                }
+                .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
+            }
+            if let images = entry.images, !images.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(images, id: \.self) { RemoteThumb(path: $0) }
+                    }
+                }
+                .scrollClipDisabled()
+            }
+            if let ai = entry.ai_summary, !ai.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: entry.ai_status == "chyba" ? "exclamationmark.triangle" : "sparkle")
+                        .font(.caption)
+                        .foregroundStyle(entry.ai_status == "chyba" ? Theme.warn : Theme.accent)
+                    Text(ai).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            if showOpportunity, let o = store.opportunity(entry.opportunity_id) {
+                Label("\(o.company ?? "") · \(o.title)", systemImage: "scope")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if entry.ai_status == "chyba" {
+                Button("Zkusit znovu") { Haptics.tap(); store.retryJournal(entry) }
+                    .glassButton()
+                    .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func relative(_ date: Date) -> String {
+        if Date().timeIntervalSince(date) < 60 * 60 * 20 {
+            return date.formatted(.relative(presentation: .named).locale(Locale(identifier: "cs_CZ")))
+        }
+        return date.formatted(.dateTime.day().month(.wide).hour().minute().locale(Locale(identifier: "cs_CZ")))
+    }
+}
+
+/// Náhled screenshotu ze soukromého bucketu; klepnutím na celou obrazovku.
+struct RemoteThumb: View {
+    let path: String
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var open = false
+
+    var body: some View {
+        Button { if image != nil { Haptics.tap(); open = true } } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06))
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .transition(.opacity)
+                } else if failed {
+                    Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 92, height: 140)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line) }
+        }
+        .buttonStyle(.plain)
+        .task(id: path) {
+            guard image == nil else { return }
+            do {
+                let data = try await API.shared.image(path)
+                withAnimation(.easeOut(duration: 0.2)) { image = UIImage(data: data) }
+            } catch { failed = true }
+        }
+        .fullScreenCover(isPresented: $open) {
+            ZStack(alignment: .topTrailing) {
+                Color.black.ignoresSafeArea()
+                if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                Button { open = false } label: { Image(systemName: "xmark").font(.headline).padding(6) }
+                    .glassButton()
+                    .padding()
+            }
+        }
+    }
+}
+
 @ViewBuilder func aiBadge(_ status: String?) -> some View {
     switch status {
     case "ceka": Label("čeká na AI", systemImage: "clock").font(Theme.mono(10)).foregroundStyle(.secondary)
     case "zpracovava": Label("AI pracuje", systemImage: "sparkles").font(Theme.mono(10)).foregroundStyle(Theme.accent)
+        .symbolEffect(.pulse)
     case "chyba": Label("AI chyba", systemImage: "exclamationmark.triangle").font(Theme.mono(10)).foregroundStyle(Theme.warn)
     default: EmptyView()
     }
@@ -476,40 +631,99 @@ struct JournalView: View {
 struct AddEntryView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
+    var opportunity: UUID? = nil
     @State private var text = ""
     @State private var link = ""
+    @State private var picks: [PhotosPickerItem] = []
+    @State private var photos: [Data] = []
+    @State private var linked: UUID?
     @State private var saving = false
+    @State private var error: String?
+
+    private var canSave: Bool {
+        !saving && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !link.isEmpty || !photos.isEmpty)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Co jsi viděl nebo co tě napadlo?", text: $text, axis: .vertical).lineLimit(4...10)
+                    TextField("Co jsi viděl nebo co tě napadlo?", text: $text, axis: .vertical).lineLimit(3...10)
+                    TextField("Odkaz", text: $link)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Section {
-                    TextField("Odkaz (nepovinné)", text: $link)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .screenshots) {
+                        Label(photos.isEmpty ? "Přidat screenshot" : "Screenshoty: \(photos.count)", systemImage: "photo.on.rectangle")
+                    }
+                    if !photos.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(photos.indices, id: \.self) { i in
+                                    if let ui = UIImage(data: photos[i]) {
+                                        Image(uiImage: ui).resizable().scaledToFill()
+                                            .frame(width: 70, height: 106)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Picker("Patří k", selection: $linked) {
+                        Text("Nová věc").tag(UUID?.none)
+                        ForEach(store.items.filter { !$0.hidden }) { o in
+                            Text("\(o.company ?? "") · \(o.title)").tag(UUID?.some(o.id))
+                        }
+                    }
                 } footer: {
-                    Text("Watcher na PC záznam projde: shrne ho, ohodnotí a navrhne další krok.")
+                    Text("Watcher na PC záznam projde: shrne ho, navrhne další krok a u nové práce nebo klienta založí kartu v Příležitostech.")
+                }
+                if let error {
+                    Section { Text(error).font(.footnote).foregroundStyle(Theme.warn) }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("Nový záznam")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Zrušit", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Uložit", systemImage: "checkmark") {
-                        Task {
-                            saving = true
-                            if await store.addJournal(text: text, link: link, opportunity: nil) { Haptics.success(); dismiss() }
-                            saving = false
-                        }
+                    Button { save() } label: {
+                        if saving { ProgressView() } else { Image(systemName: "checkmark") }
                     }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
+                    .accessibilityLabel("Uložit")
+                    .disabled(!canSave)
                 }
             }
+            .onChange(of: picks) { _, items in
+                Task {
+                    var out: [Data] = []
+                    for item in items { if let d = try? await item.loadTransferable(type: Data.self) { out.append(d) } }
+                    withAnimation(.snappy) { photos = out }
+                    Haptics.tap()
+                }
+            }
+            .onAppear { linked = opportunity }
+            .interactiveDismissDisabled(saving)
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func save() {
+        Task {
+            saving = true
+            error = nil
+            if let message = await store.addJournal(text: text.trimmingCharacters(in: .whitespacesAndNewlines), link: link, images: photos, opportunity: linked) {
+                Haptics.medium()
+                error = "Neuložilo se: \(message)"
+            } else {
+                Haptics.success()
+                dismiss()
+            }
+            saving = false
+        }
     }
 }
 
@@ -522,14 +736,10 @@ struct InboxView: View {
         NavigationStack {
             List {
                 ForEach(store.inbox) { entry in
-                    VStack(alignment: .leading, spacing: 4) {
-                        aiBadge(entry.ai_status)
-                        Text(entry.text ?? entry.link ?? "").font(.body).lineLimit(3)
-                    }
-                    .padding(.vertical, 6)
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(Theme.line)
+                    JournalRow(entry: entry)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(Theme.line)
                 }
             }
             .listStyle(.plain)
@@ -540,7 +750,16 @@ struct InboxView: View {
                     ContentUnavailableView("Nic nečeká", systemImage: "tray", description: Text("Všechno, co jsi zapsal, už AI prošla."))
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !store.inbox.isEmpty {
+                    Text("Zpracovává watcher na PC. Když PC neběží, záznamy tu počkají.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.vertical, 6)
+                }
+            }
             .navigationTitle("Doručené")
+            .refreshable { await store.load() }
         }
     }
 }

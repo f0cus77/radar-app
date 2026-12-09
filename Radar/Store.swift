@@ -76,7 +76,7 @@ final class Store: ObservableObject {
         }
     }
 
-    var inbox: [JournalEntry] { journal.filter { $0.ai_status == "ceka" || $0.ai_status == "zpracovava" } }
+    var inbox: [JournalEntry] { journal.filter { ["ceka", "zpracovava", "chyba"].contains($0.ai_status ?? "") } }
 
     func load() async {
         if demo {
@@ -84,6 +84,7 @@ final class Store: ObservableObject {
             case "empty": items = []; journal = []
             case "error": items = []; error = "Server neodpověděl. Zkontroluj připojení a stáhni seznam dolů."
             case "loading": items = []; loading = true
+            case "inbox": items = DemoData.opportunities; journal = DemoData.journal + DemoData.inboxExtra
             default: items = DemoData.opportunities; journal = DemoData.journal
             }
             return
@@ -118,18 +119,48 @@ final class Store: ObservableObject {
         sync(item.id) { ["status": $0.status] }
     }
 
-    func addJournal(text: String, link: String, opportunity: UUID?) async -> Bool {
+    /// Nahraje screenshoty, uloží záznam a čeká na AI. Vrací chybu jako text (nil = hotovo).
+    func addJournal(text: String, link: String, images: [Data], opportunity: UUID?) async -> String? {
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
         if demo {
-            journal.insert(JournalEntry(id: UUID(), opportunity_id: opportunity, text: text, link: link, ai_status: "ceka", ai_summary: nil, created_at: Date()), at: 0)
-            return true
+            journal.insert(JournalEntry(id: UUID(), opportunity_id: opportunity, text: text, link: link, ai_status: "ceka", created_at: Date()), at: 0)
+            return nil
         }
         do {
-            try await API.shared.addJournal(text: text, link: link, opportunityId: opportunity)
+            var paths: [String] = []
+            for data in images { paths.append(try await API.shared.uploadImage(data)) }
+            try await API.shared.addJournal(text: text, link: link, images: paths, opportunityId: opportunity)
             journal = try await API.shared.journal()
-            return true
+            return nil
         } catch {
-            self.error = error.localizedDescription
-            return false
+            return error.localizedDescription
+        }
+    }
+
+    func deleteJournal(_ entry: JournalEntry) {
+        withAnimation(.snappy) { journal.removeAll { $0.id == entry.id } }
+        guard !demo else { return }
+        Task {
+            do { try await API.shared.deleteJournal(entry) } catch { self.error = "Záznam se nesmazal: \(error.localizedDescription)"; await load() }
+        }
+    }
+
+    func retryJournal(_ entry: JournalEntry) {
+        guard let i = journal.firstIndex(where: { $0.id == entry.id }) else { return }
+        withAnimation(.snappy) { journal[i].ai_status = "ceka"; journal[i].ai_summary = nil }
+        guard !demo else { return }
+        Task { try? await API.shared.updateJournal(entry.id, ["ai_status": "ceka", "ai_summary": NSNull()]) }
+    }
+
+    func entries(for id: UUID) -> [JournalEntry] { journal.filter { $0.opportunity_id == id } }
+
+    func opportunity(_ id: UUID?) -> Opportunity? { id.flatMap { id in items.first { $0.id == id } } }
+
+    /// Dokud něco čeká na AI, obnovuj každých 20 s (watcher běží na PC).
+    func pollWhileWaiting() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(20))
+            if !demo, signedIn, !inbox.isEmpty { await load() }
         }
     }
 

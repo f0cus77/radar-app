@@ -114,11 +114,61 @@ final class API {
         return try decoder.decode([JournalEntry].self, from: data)
     }
 
-    func addJournal(text: String, link: String?, opportunityId: UUID?) async throws {
-        var body: [String: Any] = ["text": text, "ai_status": "ceka"]
+    func addJournal(text: String, link: String?, images: [String] = [], opportunityId: UUID?) async throws {
+        var body: [String: Any] = ["text": text, "ai_status": "ceka", "images": images]
         if let link, !link.isEmpty { body["link"] = link }
         if let opportunityId { body["opportunity_id"] = opportunityId.uuidString.lowercased() }
         _ = try await request("journal_entries", method: "POST", body: body, prefer: "return=minimal")
+    }
+
+    func updateJournal(_ id: UUID, _ fields: [String: Any]) async throws {
+        _ = try await request("journal_entries", query: [.init(name: "id", value: "eq.\(id.uuidString.lowercased())")], method: "PATCH", body: fields)
+    }
+
+    func deleteJournal(_ entry: JournalEntry) async throws {
+        _ = try await request("journal_entries", query: [.init(name: "id", value: "eq.\(entry.id.uuidString.lowercased())")], method: "DELETE")
+        for path in entry.images ?? [] {
+            var req = URLRequest(url: Supabase.url.appending(path: "storage/v1/object/journal/\(path)"))
+            req.httpMethod = "DELETE"
+            authorize(&req)
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    // MARK: Screenshoty (soukromý bucket „journal“)
+
+    private let imageCache = NSCache<NSString, NSData>()
+
+    /// Zmenší na max. 1600 px a nahraje jako JPEG. Vrací cestu v bucketu.
+    func uploadImage(_ data: Data) async throws -> String {
+        try await refreshIfNeeded()
+        let jpeg = ImageTools.jpeg(data, maxSide: 1600) ?? data
+        let path = "\(Date().formatted(.iso8601.year().month()))/\(UUID().uuidString.lowercased()).jpg"
+        var req = URLRequest(url: Supabase.url.appending(path: "storage/v1/object/journal/\(path)"))
+        req.httpMethod = "POST"
+        authorize(&req)
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        let (body, response) = try await URLSession.shared.upload(for: req, from: jpeg)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
+        imageCache.setObject(jpeg as NSData, forKey: path as NSString)
+        return path
+    }
+
+    func image(_ path: String) async throws -> Data {
+        if let hit = imageCache.object(forKey: path as NSString) { return hit as Data }
+        try await refreshIfNeeded()
+        var req = URLRequest(url: Supabase.url.appending(path: "storage/v1/object/authenticated/journal/\(path)"))
+        authorize(&req)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "") }
+        imageCache.setObject(data as NSData, forKey: path as NSString)
+        return data
+    }
+
+    private func authorize(_ req: inout URLRequest) {
+        req.setValue(Supabase.key, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(session?.access_token ?? "")", forHTTPHeaderField: "Authorization")
     }
 }
 

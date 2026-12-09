@@ -1,3 +1,4 @@
 build/
 *.xcodeproj/
 Radar/Info.plist
+RadarShare/Info.plist

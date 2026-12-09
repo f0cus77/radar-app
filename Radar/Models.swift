@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Políčka z JOB: 1 = splňuje, 0 = nesplňuje, nil = inzerát neuvádí.
 struct Fit: Codable, Hashable {
@@ -89,7 +90,22 @@ struct JournalEntry: Codable, Identifiable, Hashable {
     var opportunity_id: UUID?
     var text: String?
     var link: String?
+    var images: [String]?
     var ai_status: String?
     var ai_summary: String?
     var created_at: Date?
+}
+
+enum ImageTools {
+    /// JPEG zmenšený na delší stranu maxSide (screenshot z iPhonu má ~2600 px, to je na deník zbytečně).
+    static func jpeg(_ data: Data, maxSide: CGFloat) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let longest = max(image.size.width, image.size.height)
+        let scale = min(1, maxSide / max(longest, 1))
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        return resized.jpegData(compressionQuality: 0.72)
+    }
 }

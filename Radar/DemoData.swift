@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Ukázka pro screenshoty ze simulátoru (`-demo`): pár skutečných rolí z JOB, bez sítě a bez přihlášení.
 enum DemoData {
@@ -17,7 +18,32 @@ enum DemoData {
     }()
 
     static let journal: [JournalEntry] = [
-        JournalEntry(id: UUID(), opportunity_id: nil, text: "Kavárna na Letné má objednávky jen přes telefon, Instagram plný dotazů na rozvoz.", link: "https://instagram.com", ai_status: "ceka", ai_summary: nil, created_at: Date().addingTimeInterval(-3600)),
-        JournalEntry(id: UUID(), opportunity_id: nil, text: "Groupon AI Builder: chtějí místo CV odkazy na projekty a walkthrough.", link: nil, ai_status: "hotovo", ai_summary: "Hodí se: Eternity a Deck jako ukázky, natočit 2min walkthrough. Další krok: poslat přihlášku do pátku.", created_at: Date().addingTimeInterval(-86400))
+        JournalEntry(id: UUID(), opportunity_id: nil, text: "Kavárna na Letné má objednávky jen přes telefon, Instagram plný dotazů na rozvoz.", link: "https://instagram.com", ai_status: "ceka", created_at: Date().addingTimeInterval(-3600)),
+        JournalEntry(id: UUID(), opportunity_id: UUID(uuidString: "0B8E7B52-6E10-4C1E-9B7A-1A2B3C4D5E01"), text: "Chtějí místo CV odkazy na projekty a walkthrough.", link: nil, ai_status: "hotovo", ai_summary: "Hodí se: Eternity a Deck jako ukázky, natočit 2min walkthrough. Další krok: poslat přihlášku do pátku.", created_at: Date().addingTimeInterval(-86400))
     ]
+
+    static let inboxExtra: [JournalEntry] = [
+        JournalEntry(id: UUID(), opportunity_id: nil, text: "Studio jógy v Karlíně, rezervace přes formulář a e-mail.", link: "https://example.com", ai_status: "zpracovava", created_at: Date().addingTimeInterval(-600)),
+        JournalEntry(id: UUID(), opportunity_id: nil, text: nil, link: "https://www.startupjobs.cz", ai_status: "chyba", ai_summary: "Odkaz nešel otevřít (stránka vyžaduje přihlášení).", created_at: Date().addingTimeInterval(-7200))
+    ]
+
+    /// Náhled okna Sdílet (screenshot ze simulátoru): odkaz, poznámka a jeden vykreslený „screenshot“.
+    @MainActor static func shareModel() -> ShareModel {
+        let m = ShareModel(finish: {}, cancel: {})
+        m.demo = true
+        m.reading = false
+        m.signedIn = true
+        m.link = "https://www.startupjobs.cz/nabidka/109069/ai-builder-for-groupon"
+        m.text = "Chtějí místo CV odkazy na projekty. Eternity a Deck by sedly."
+        let shot = UIGraphicsImageRenderer(size: CGSize(width: 390, height: 600)).image { ctx in
+            UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 390, height: 600))
+            UIColor(red: 0.44, green: 0.56, blue: 1, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 24, y: 60, width: 220, height: 26))
+            UIColor(white: 1, alpha: 0.18).setFill()
+            for i in 0..<9 { ctx.fill(CGRect(x: 24, y: 120 + i * 44, width: [320, 280, 300, 240, 330, 200, 310, 260, 180][i], height: 14)) }
+        }
+        if let data = shot.jpegData(compressionQuality: 0.8) { m.images = [data] }
+        return m
+    }
 }
