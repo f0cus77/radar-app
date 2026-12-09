@@ -438,8 +438,13 @@ struct DetailView: View {
         }
         .controlSize(.large)
         .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.top, 28)
         .padding(.bottom, 4)
+        .background {
+            LinearGradient(stops: [.init(color: Theme.bg.opacity(0), location: 0), .init(color: Theme.bg, location: 0.45)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
     }
 
     private func payKind(_ item: Opportunity) -> String {
@@ -541,7 +546,11 @@ struct JournalRow: View {
             if let text = entry.text, !text.isEmpty { Text(text).font(.body) }
             if let link = entry.link, !link.isEmpty, let url = URL(string: link) {
                 Link(destination: url) {
-                    Label(url.host() ?? link, systemImage: "link").font(.footnote).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                        Text(url.host() ?? link).lineLimit(1)
+                    }
+                    .font(.footnote)
                 }
                 .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
             }
