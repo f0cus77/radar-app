@@ -270,7 +270,7 @@ struct OpportunityRow: View {
                         .transition(.scale.combined(with: .opacity))
                 }
                 Spacer(minLength: 8)
-                Text(item.pay?.range ?? "plat neuveden")
+                Text(item.pay?.range ?? (item.kind == "prace" ? "plat neuveden" : ""))
                     .font(Theme.mono(13))
                     .italic(item.pay?.kind == "odhad")
                     .foregroundStyle(item.pay?.range == nil || item.pay?.kind == "odhad" ? Color.secondary : Color.primary)
@@ -282,8 +282,16 @@ struct OpportunityRow: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            FitStrip(item: item)
-                .padding(.top, 2)
+            if item.kind == "prace" {
+                FitStrip(item: item)
+                    .padding(.top, 2)
+            } else {
+                Text(item.kind == "klient" ? "KLIENT" : "PŘÍLEŽITOST")
+                    .font(Theme.mono(10.5)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 7).frame(height: 21)
+                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.18)) }
+                    .padding(.top, 2)
+            }
         }
         .padding(.vertical, 8)
         .opacity(item.hidden ? 0.55 : 1)
@@ -311,14 +319,16 @@ struct DetailView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(item.pay?.range ?? "neuvedeno").font(Theme.mono(22, .semibold))
-                            Text(payKind(item)).font(.footnote).foregroundStyle(.secondary)
+                        if item.kind == "prace" || item.pay?.range != nil {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(item.pay?.range ?? "neuvedeno").font(Theme.mono(22, .semibold))
+                                Text(payKind(item)).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                         if let salary = item.salary, salary != "neuvedeno", salary != item.pay?.range {
                             Text("Inzerát: \(salary)").font(.footnote).foregroundStyle(.secondary)
                         }
-                        FitStrip(item: item)
+                        if item.kind == "prace" { FitStrip(item: item) }
                     }
 
                     statusMenu(item)
