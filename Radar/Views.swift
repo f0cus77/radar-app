@@ -5,11 +5,13 @@ import PhotosUI
 struct RadarApp: App {
     @StateObject private var store = Store()
 
+    init() { Theme.styleNavigationBar() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(.light)
                 .tint(Theme.accent)
         }
     }
@@ -18,6 +20,7 @@ struct RadarApp: App {
 struct RootView: View {
     @EnvironmentObject var store: Store
     @Environment(\.scenePhase) private var phase
+    @State private var adding = false
     @State private var tab: Int = {
         let args = ProcessInfo.processInfo.arguments
         return args.contains("journal") ? 1 : args.contains("inbox") ? 2 : 0
@@ -30,12 +33,20 @@ struct RootView: View {
             } else if store.demoScreen == "login" || (!store.demo && !store.signedIn) {
                 LoginView()
             } else {
-                TabView(selection: $tab) {
-                    Tab("Příležitosti", systemImage: "scope", value: 0) { OpportunitiesView() }
-                    Tab("Deník", systemImage: "book.closed", value: 1) { JournalView() }
-                    Tab("Doručené", systemImage: "tray", value: 2) { InboxView() }
-                        .badge(store.inbox.count)
+                // Tři záložky žijou pořád (zachovají scroll i navigaci), lišta je vlastní plovoucí sklo.
+                ZStack {
+                    page(0) { OpportunitiesView() }
+                    page(1) { JournalView() }
+                    page(2) { InboxView() }
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !store.detailOpen {
+                        RadarBar(tab: $tab, inboxCount: store.inbox.count) { Haptics.tap(); adding = true }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(Theme.spring, value: store.detailOpen)
+                .sheet(isPresented: $adding) { AddEntryView() }
                 .sensoryFeedback(.selection, trigger: tab)
                 .task { await store.load() }
                 .task { await store.pollWhileWaiting() }
@@ -43,6 +54,107 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: store.signedIn)
+    }
+
+    private func page<Content: View>(_ index: Int, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .opacity(tab == index ? 1 : 0)
+            .scaleEffect(tab == index ? 1 : 0.985)
+            .allowsHitTesting(tab == index)
+            .accessibilityHidden(tab != index)
+            .animation(.easeOut(duration: 0.18), value: tab)
+    }
+}
+
+// MARK: - Plovoucí lišta (styl Claude: pilulka pro zápis nad záložkami, výběr = černý squircle)
+
+struct RadarBar: View {
+    @Binding var tab: Int
+    let inboxCount: Int
+    let compose: () -> Void
+    @Namespace private var selection
+
+    private struct Item: Identifiable { let id: Int; let icon: String; let iconOn: String; let label: String }
+    private let items = [Item(id: 0, icon: "scope", iconOn: "scope", label: "Příležitosti"),
+                         Item(id: 1, icon: "book.closed", iconOn: "book.closed.fill", label: "Deník"),
+                         Item(id: 2, icon: "tray", iconOn: "tray.fill", label: "Doručené")]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button(action: compose) {
+                HStack(spacing: 12) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    Text("Zapsat do deníku")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.muted)
+                    Spacer(minLength: 8)
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(.horizontal, 20)
+                .frame(height: 54)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glassSurface(Capsule(), interactive: true)
+            .accessibilityLabel("Nový záznam do deníku")
+
+            HStack(spacing: 4) {
+                ForEach(items) { item in
+                    let value = item.id, icon = item.icon, iconOn = item.iconOn, label = item.label
+                    let on = tab == value
+                    Button {
+                        guard !on else { return }
+                        withAnimation(Theme.spring) { tab = value }
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            ZStack {
+                                if on {
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .fill(Theme.ink)
+                                        .matchedGeometryEffect(id: "sel", in: selection)
+                                }
+                                Image(systemName: on ? iconOn : icon)
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(on ? Color.white : Theme.ink)
+                                    .contentTransition(.symbolEffect(.replace))
+                            }
+                            .frame(width: 66, height: 46)
+                            if value == 2, inboxCount > 0 {
+                                Text("\(inboxCount)")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .background(Theme.accent, in: Capsule())
+                                    .offset(x: -6, y: 2)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressScale())
+                    .accessibilityLabel(label)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(5)
+            .glassSurface(Capsule())
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 2)
+    }
+}
+
+/// Stisk = lehké zmenšení (ne okamžitá změna).
+struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -58,23 +170,24 @@ struct LoginView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             Spacer()
+            RadarMark()
+                .frame(width: 64, height: 64)
             Text("Radar")
-                .font(.system(size: 46, weight: .bold))
+                .font(Theme.display(56, .heavy))
+                .foregroundStyle(Theme.ink)
             Text("Práce, klienti a příležitosti na jednom místě. Přihlas se účtem z Leady.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 17, weight: .medium, design: .rounded))
+                .foregroundStyle(Theme.muted)
             VStack(spacing: 10) {
                 TextField("E-mail", text: $email)
                     .textContentType(.username)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .padding(14)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .card(18, padding: 16)
                 SecureField("Heslo", text: $password)
                     .textContentType(.password)
-                    .padding(14)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .card(18, padding: 16)
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Theme.warn)
@@ -107,7 +220,34 @@ struct LoginView: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
+        .background { FlowBackground() }
+    }
+}
+
+/// Značka Radaru (stejný tvar jako ikona appky): tučný kruh, rameno a bod.
+struct RadarMark: View {
+    var color: Color = Theme.ink
+
+    var body: some View {
+        Canvas { ctx, size in
+            // Stejná geometrie jako ikona: střed, vnitřní kruh, vnější kruh přerušený „nalezeným“ bodem.
+            let s = min(size.width, size.height)
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let u = s / 0.74                     // v ikoně zabírá značka ~74 % šířky
+            let w = u * 0.072
+            func dot(_ p: CGPoint, _ r: CGFloat) {
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)), with: .color(color))
+            }
+            let stroke = StrokeStyle(lineWidth: w, lineCap: .round)
+            dot(c, w)
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - u * 0.17, y: c.y - u * 0.17, width: u * 0.34, height: u * 0.34)), with: .color(color), style: stroke)
+            var outer = Path()
+            outer.addArc(center: c, radius: u * 0.31, startAngle: .degrees(-55 + 24), endAngle: .degrees(-55 - 24 + 360), clockwise: false)
+            ctx.stroke(outer, with: .color(color), style: stroke)
+            let a = -55.0 * .pi / 180
+            dot(CGPoint(x: c.x + u * 0.31 * cos(a), y: c.y + u * 0.31 * sin(a)), w * 0.9)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -121,13 +261,29 @@ struct OpportunitiesView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                ForEach(store.visible) { item in
-                    NavigationLink(value: item) {
+                ForEach(Array(store.visible.enumerated()), id: \.element.id) { index, item in
+                    ZStack {
+                        // Skrytý odkaz: celá karta je klikací, ale bez systémové šipky vpravo.
+                        NavigationLink(value: item) { EmptyView() }.opacity(0)
                         OpportunityRow(item: item)
-                            .matchedTransitionSource(id: item.id, in: zoom)
+                            .card()
+                            .matchedTransitionSource(id: item.id, in: zoom) { $0.clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)) }
                     }
+                    .appear(index)
+                    .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
                     .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(Theme.line)
+                    .listRowSeparator(.hidden)
+                    .contextMenu {
+                        Button { Haptics.medium(); store.toggleStar(item) } label: {
+                            Label(item.starred ? "Bez hvězdičky" : "Hvězdička", systemImage: item.starred ? "star.slash" : "star")
+                        }
+                        if let url = item.url.flatMap(URL.init(string:)) {
+                            Link(destination: url) { Label("Otevřít inzerát", systemImage: "arrow.up.right") }
+                        }
+                        Button { Haptics.medium(); store.toggleHidden(item) } label: {
+                            Label(item.hidden ? "Ukázat" : "Skrýt", systemImage: item.hidden ? "eye" : "eye.slash")
+                        }
+                    }
                     .swipeActions(edge: .leading) {
                         Button { Haptics.medium(); store.toggleStar(item) } label: {
                             Label(item.starred ? "Bez hvězdičky" : "Hvězdička", systemImage: item.starred ? "star.slash" : "star.fill")
@@ -144,7 +300,7 @@ struct OpportunitiesView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .background { FlowBackground() }
             .overlay { stateOverlay }
             .safeAreaInset(edge: .top, spacing: 0) { if !store.items.isEmpty { filters } }
             .navigationTitle("Příležitosti")
@@ -237,15 +393,14 @@ struct SkeletonList: View {
     @State private var dim = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 14) {
             ForEach(DemoData.opportunities.prefix(4)) { item in
-                OpportunityRow(item: item)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
-                Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 20)
+                OpportunityRow(item: item).card()
             }
             Spacer()
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
         .redacted(reason: .placeholder)
         .opacity(dim ? 0.35 : 0.7)
         .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
@@ -259,42 +414,43 @@ struct OpportunityRow: View {
     let item: Opportunity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text((item.company ?? "Bez firmy").uppercased())
-                    .font(Theme.mono(11))
-                    .foregroundStyle(.secondary)
+                    .font(Theme.mono(11, .semibold))
+                    .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                 if item.starred {
-                    Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.accent)
+                    Image(systemName: "star.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
                         .transition(.scale.combined(with: .opacity))
                 }
                 Spacer(minLength: 8)
                 Text(item.pay?.range ?? (item.kind == "prace" ? "plat neuveden" : ""))
-                    .font(Theme.mono(13))
+                    .font(Theme.mono(13.5, .semibold))
                     .italic(item.pay?.kind == "odhad")
-                    .foregroundStyle(item.pay?.range == nil || item.pay?.kind == "odhad" ? Color.secondary : Color.primary)
+                    .foregroundStyle(item.pay?.range == nil || item.pay?.kind == "odhad" ? Theme.muted : Theme.ink)
             }
             Text(item.title)
-                .font(.system(size: 17, weight: .semibold))
+                .font(Theme.display(20, .bold))
+                .foregroundStyle(Theme.ink)
                 .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Text([item.location, item.workModeLabel].compactMap { $0 }.joined(separator: " · "))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.muted)
                 .lineLimit(1)
             if item.kind == "prace" {
                 FitStrip(item: item)
-                    .padding(.top, 2)
+                    .padding(.top, 4)
             } else {
                 Text(item.kind == "klient" ? "KLIENT" : "PŘÍLEŽITOST")
-                    .font(Theme.mono(10.5)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 7).frame(height: 21)
-                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.18)) }
-                    .padding(.top, 2)
+                    .font(Theme.mono(10.5, .semibold)).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 8).frame(height: 23)
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .padding(.top, 4)
             }
         }
-        .padding(.vertical, 8)
-        .opacity(item.hidden ? 0.55 : 1)
+        .opacity(item.hidden ? 0.5 : 1)
     }
 }
 
@@ -310,25 +466,30 @@ struct DetailView: View {
     var body: some View {
         if let item {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text((item.company ?? "").uppercased()).font(Theme.mono(12)).foregroundStyle(.secondary)
-                        Text(item.title).font(.system(size: 28, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+                        Text((item.company ?? "").uppercased()).font(Theme.mono(12, .semibold)).foregroundStyle(Theme.muted)
+                        Text(item.title).font(Theme.display(32, .heavy)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                         Text([item.location, item.workModeLabel, item.portal].compactMap { $0 }.joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                     }
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 6)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        if item.kind == "prace" || item.pay?.range != nil {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(item.pay?.range ?? "neuvedeno").font(Theme.mono(22, .semibold))
-                                Text(payKind(item)).font(.footnote).foregroundStyle(.secondary)
+                    if item.kind == "prace" || item.pay?.range != nil || item.salary != nil {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if item.kind == "prace" || item.pay?.range != nil {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(item.pay?.range ?? "neuvedeno").font(Theme.mono(26, .bold)).foregroundStyle(Theme.ink)
+                                    Text(payKind(item)).font(.footnote.weight(.medium)).foregroundStyle(Theme.muted)
+                                }
                             }
+                            if let salary = item.salary, salary != "neuvedeno", salary != item.pay?.range {
+                                Text("Inzerát: \(salary)").font(.footnote).foregroundStyle(Theme.muted)
+                            }
+                            if item.kind == "prace" { FitStrip(item: item) }
                         }
-                        if let salary = item.salary, salary != "neuvedeno", salary != item.pay?.range {
-                            Text("Inzerát: \(salary)").font(.footnote).foregroundStyle(.secondary)
-                        }
-                        if item.kind == "prace" { FitStrip(item: item) }
+                        .card()
                     }
 
                     statusMenu(item)
@@ -336,15 +497,15 @@ struct DetailView: View {
                     if let next = item.ai_next, !next.isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Image(systemName: "arrow.turn.down.right").foregroundStyle(Theme.accent)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("DALŠÍ KROK").font(Theme.mono(11)).foregroundStyle(.secondary)
-                                Text(next).font(.body)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("DALŠÍ KROK").font(Theme.mono(11, .semibold)).foregroundStyle(Theme.accent)
+                                Text(next).font(.system(size: 17, weight: .semibold, design: .rounded)).foregroundStyle(Theme.ink)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.accent.opacity(0.25)) }
+                        .padding(18)
+                        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.accent.opacity(0.22)) }
                     }
 
                     if let summary = item.ai_summary ?? item.summary {
@@ -364,7 +525,7 @@ struct DetailView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(reqs, id: \.self) { r in
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                        Text("–").foregroundStyle(.secondary)
+                                        Text("–").foregroundStyle(Theme.muted)
                                         Text(r).font(.subheadline)
                                     }
                                 }
@@ -375,9 +536,9 @@ struct DetailView: View {
                         section("Stack") {
                             Flow {
                                 ForEach(stack, id: \.self) { s in
-                                    Text(s).font(Theme.mono(12))
-                                        .padding(.horizontal, 9).padding(.vertical, 5)
-                                        .background(Color.white.opacity(0.06), in: Capsule())
+                                    Text(s).font(Theme.mono(12, .semibold)).foregroundStyle(Theme.ink)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                             }
                         }
@@ -397,11 +558,13 @@ struct DetailView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
             .sheet(isPresented: $addingNote) { AddEntryView(opportunity: item.id) }
-            .background(Theme.bg)
+            .background { FlowBackground() }
+            .onAppear { store.detailOpen = true }
+            .onDisappear { store.detailOpen = false }
             .safeAreaInset(edge: .bottom, spacing: 0) { actions(item) }
             .toolbar(.hidden, for: .tabBar)
             .navigationBarTitleDisplayMode(.inline)
@@ -475,10 +638,11 @@ struct DetailView: View {
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased()).font(Theme.mono(11)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title.uppercased()).font(Theme.mono(11, .semibold)).foregroundStyle(Theme.muted)
             content()
         }
+        .card()
     }
 }
 
@@ -493,9 +657,10 @@ struct JournalView: View {
             List {
                 ForEach(store.journal) { entry in
                     JournalRow(entry: entry)
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .card()
+                        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
                         .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(Theme.line)
+                        .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { Haptics.medium(); store.deleteJournal(entry) } label: {
                                 Label("Smazat", systemImage: "trash")
@@ -505,7 +670,7 @@ struct JournalView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .background { FlowBackground() }
             .overlay {
                 if store.journal.isEmpty && !store.loading {
                     ContentUnavailableView {
@@ -539,11 +704,11 @@ struct JournalRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(entry.created_at.map(relative) ?? "")
-                    .font(Theme.mono(11)).foregroundStyle(.secondary)
+                    .font(Theme.mono(11)).foregroundStyle(Theme.muted)
                 Spacer()
                 aiBadge(entry.ai_status)
             }
-            if let text = entry.text, !text.isEmpty { Text(text).font(.body) }
+            if let text = entry.text, !text.isEmpty { Text(text).font(.system(size: 17, weight: .medium, design: .rounded)).foregroundStyle(Theme.ink) }
             if let link = entry.link, !link.isEmpty, let url = URL(string: link) {
                 Link(destination: url) {
                     HStack(spacing: 6) {
@@ -567,16 +732,16 @@ struct JournalRow: View {
                     Image(systemName: entry.ai_status == "chyba" ? "exclamationmark.triangle" : "sparkle")
                         .font(.caption)
                         .foregroundStyle(entry.ai_status == "chyba" ? Theme.warn : Theme.accent)
-                    Text(ai).font(.subheadline).foregroundStyle(.secondary)
+                    Text(ai).font(.subheadline).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(12)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             if showOpportunity, let o = store.opportunity(entry.opportunity_id) {
                 Label("\(o.company ?? "") · \(o.title)", systemImage: "scope")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
             }
             if entry.ai_status == "chyba" {
                 Button("Zkusit znovu") { Haptics.tap(); store.retryJournal(entry) }
@@ -584,7 +749,7 @@ struct JournalRow: View {
                     .controlSize(.small)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, showOpportunity ? 0 : 6)
     }
 
     private func relative(_ date: Date) -> String {
@@ -605,12 +770,12 @@ struct RemoteThumb: View {
     var body: some View {
         Button { if image != nil { Haptics.tap(); open = true } } label: {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06))
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill)
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .transition(.opacity)
                 } else if failed {
-                    Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+                    Image(systemName: "photo.badge.exclamationmark").foregroundStyle(Theme.muted)
                 }
             }
             .frame(width: 92, height: 140)
@@ -639,7 +804,7 @@ struct RemoteThumb: View {
 
 @ViewBuilder func aiBadge(_ status: String?) -> some View {
     switch status {
-    case "ceka": Label("čeká na AI", systemImage: "clock").font(Theme.mono(10)).foregroundStyle(.secondary)
+    case "ceka": Label("čeká na AI", systemImage: "clock").font(Theme.mono(10)).foregroundStyle(Theme.muted)
     case "zpracovava": Label("AI pracuje", systemImage: "sparkles").font(Theme.mono(10)).foregroundStyle(Theme.accent)
         .symbolEffect(.pulse)
     case "chyba": Label("AI chyba", systemImage: "exclamationmark.triangle").font(Theme.mono(10)).foregroundStyle(Theme.warn)
@@ -756,14 +921,15 @@ struct InboxView: View {
             List {
                 ForEach(store.inbox) { entry in
                     JournalRow(entry: entry)
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .card()
+                        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
                         .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(Theme.line)
+                        .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .background { FlowBackground() }
             .overlay {
                 if store.inbox.isEmpty {
                     ContentUnavailableView("Nic nečeká", systemImage: "tray", description: Text("Všechno, co jsi zapsal, už AI prošla."))
@@ -772,7 +938,7 @@ struct InboxView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !store.inbox.isEmpty {
                     Text("Zpracovává watcher na PC. Když PC neběží, záznamy tu počkají.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20).padding(.vertical, 6)
                 }

@@ -1,13 +1,32 @@
 import SwiftUI
 
-/// Radar – tichý tmavý deník příležitostí. Jeden akcent (studená modrá z JOB) jen na tom, co „sedí“.
+/// Radar – světlý deník příležitostí. Bílý papír s plynoucími linkami (rodina Eternity), karty jako squircly,
+/// jeden sytý modrý akcent jen na tom, co „sedí“, černý squircle jako výběr.
 enum Theme {
-    static let bg = Color(red: 0.043, green: 0.043, blue: 0.051)
-    static let accent = Color(red: 0.439, green: 0.565, blue: 1.0)
-    static let onAccent = Color(red: 0.047, green: 0.059, blue: 0.082)
-    static let line = Color.white.opacity(0.08)
-    static let warn = Color(red: 0.902, green: 0.678, blue: 0.333)
+    static let bg = Color(red: 0.961, green: 0.961, blue: 0.949)        // #F5F5F2
+    static let card = Color.white
+    static let ink = Color(red: 0.067, green: 0.067, blue: 0.078)        // #111114
+    static let muted = Color(red: 0.361, green: 0.361, blue: 0.4)        // #5C5C66 (6,4 : 1 na bílé)
+    static let accent = Color(red: 0.2, green: 0.333, blue: 1.0)         // #3355FF
+    static let onAccent = Color.white
+    static let fill = Color.black.opacity(0.045)
+    static let line = Color.black.opacity(0.07)
+    static let warn = Color(red: 0.659, green: 0.353, blue: 0.0)         // #A85A00
+    static let cardRadius: CGFloat = 26
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: size, weight: weight, design: .monospaced) }
+    static func display(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font { .system(size: size, weight: weight, design: .rounded) }
+    static let spring = Animation.spring(response: 0.35, dampingFraction: 0.82)
+
+    /// Velké zaoblené nadpisy v navigaci (SF Pro Rounded).
+    static func styleNavigationBar() {
+        func rounded(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            return base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
+        }
+        let ink = UIColor(red: 0.067, green: 0.067, blue: 0.078, alpha: 1)
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: rounded(36, .heavy), .foregroundColor: ink]
+        UINavigationBar.appearance().titleTextAttributes = [.font: rounded(17, .bold), .foregroundColor: ink]
+    }
 }
 
 enum Haptics {
@@ -24,6 +43,85 @@ extension View {
         } else {
             if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
         }
+    }
+
+    /// Bílá karta tvaru squircle s měkkým dvouvrstvým stínem.
+    func card(_ radius: CGFloat = Theme.cardRadius, padding: CGFloat = 18) -> some View {
+        self
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Theme.card)
+                    .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
+                    .shadow(color: .black.opacity(0.06), radius: 18, y: 8)
+            }
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    /// Nativní sklo v daném tvaru (iOS 26), jinak materiál.
+    @ViewBuilder func glassSurface<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            self.background(.ultraThinMaterial, in: shape)
+                .overlay { shape.stroke(Theme.line) }
+        }
+    }
+
+    /// Postupné naskočení při prvním zobrazení (index = pořadí v seznamu).
+    func appear(_ index: Int) -> some View { modifier(Appear(index: index)) }
+}
+
+private struct Appear: ViewModifier {
+    let index: Int
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduce ? 1 : 0)
+            .offset(y: shown || reduce ? 0 : 14)
+            .scaleEffect(shown || reduce ? 1 : 0.98)
+            .onAppear {
+                guard !shown else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.85).delay(Double(min(index, 8)) * 0.045)) { shown = true }
+            }
+    }
+}
+
+/// Pozadí z rodiny Eternity: tenké vlnité linky, které pomalu plynou doleva. Na bílé jen náznak.
+struct FlowBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce)) { timeline in
+            let t = reduce ? 0 : timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let gap: CGFloat = 26
+                let rows = Int(size.height / gap) + 2
+                let shift = CGFloat(t.truncatingRemainder(dividingBy: 40) / 40) * 400
+                for r in 0..<rows {
+                    let y0 = CGFloat(r) * gap
+                    let amp = 7 + 6 * sin(Double(r) * 0.7)
+                    let phase = Double(r) * 0.55
+                    var path = Path()
+                    var x: CGFloat = -8
+                    var first = true
+                    while x <= size.width + 8 {
+                        let a = (Double(x + shift) / 200) * .pi + phase
+                        let p = CGPoint(x: x, y: y0 + amp * sin(a) + 3 * sin(a * 0.5 + phase))
+                        if first { path.move(to: p); first = false } else { path.addLine(to: p) }
+                        x += 8
+                    }
+                    ctx.stroke(path, with: .color(.black.opacity(0.045)), lineWidth: 1)
+                }
+            }
+        }
+        .background(Theme.bg)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -66,22 +164,22 @@ struct FitStrip: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             ForEach(cells, id: \.0) { label, value in
                 Text(label)
-                    .font(Theme.mono(10.5))
-                    .strikethrough(value == 0, color: .secondary)
-                    .foregroundStyle(value == 1 ? Theme.onAccent : Color.secondary)
-                    .padding(.horizontal, 7)
-                    .frame(height: 21)
+                    .font(Theme.mono(10.5, .semibold))
+                    .strikethrough(value == 0, color: Theme.muted)
+                    .foregroundStyle(value == 1 ? Theme.onAccent : Theme.muted)
+                    .padding(.horizontal, 8)
+                    .frame(height: 23)
                     .background {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(value == 1 ? Theme.accent : Color.clear)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(value == 1 ? Theme.accent : (value == 0 ? Theme.fill : Color.clear))
                     }
                     .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(value == 1 ? Color.clear : Color.white.opacity(0.18),
-                                          style: StrokeStyle(lineWidth: 1, dash: value == nil ? [3, 2.5] : []))
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(value == nil ? Color.black.opacity(0.22) : Color.clear,
+                                          style: StrokeStyle(lineWidth: 1, dash: [3, 2.5]))
                     }
                     .accessibilityLabel("\(label): \(value == 1 ? "splňuje" : value == 0 ? "nesplňuje" : "neuvedeno")")
             }

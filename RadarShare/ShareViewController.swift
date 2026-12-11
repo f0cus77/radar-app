@@ -10,7 +10,7 @@ final class ShareViewController: UIViewController {
             finish: { context?.completeRequest(returningItems: nil) },
             cancel: { context?.cancelRequest(withError: NSError(domain: "app.radar", code: 0)) }
         )
-        let host = UIHostingController(rootView: ShareView(model: model).preferredColorScheme(.dark).tint(Theme.accent))
+        let host = UIHostingController(rootView: ShareView(model: model).preferredColorScheme(.light).tint(Theme.accent))
         addChild(host)
         view.addSubview(host.view)
         host.view.frame = view.bounds

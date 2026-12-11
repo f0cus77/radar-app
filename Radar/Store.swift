@@ -37,6 +37,8 @@ final class Store: ObservableObject {
     @Published var sort: SortOrder = .fit
     @Published var query = ""
     @Published var signedIn = API.shared.isSignedIn
+    /// Detail příležitosti je otevřený: plovoucí lišta dole se schová.
+    @Published var detailOpen = false
 
     /// Ukázková data pro screenshoty ze simulátoru (`-demo`), bez přihlášení a bez sítě.
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")

@@ -133,12 +133,12 @@ struct ShareView: View {
                         .font(.subheadline).lineLimit(1)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 TextField("Proč tě to zaujalo? (nepovinné)", text: $model.text, axis: .vertical)
                     .lineLimit(3...8)
                     .padding(12)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 if let error = model.error {
                     Text("Neuložilo se: \(error)").font(.footnote).foregroundStyle(Theme.warn)
                 }
@@ -157,11 +157,11 @@ struct ShareView: View {
                 .textContentType(.username).keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(14)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             SecureField("Heslo", text: $password)
                 .textContentType(.password)
                 .padding(14)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             if let error = model.error { Text(error).font(.footnote).foregroundStyle(Theme.warn) }
             Button {
                 Task {
