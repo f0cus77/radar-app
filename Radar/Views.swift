@@ -146,6 +146,14 @@ struct RadarBar: View {
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 2)
+        .background(alignment: .bottom) {
+            // Jemný závoj pod lištou: karty pod ní nesoupeří s textem pilulky.
+            LinearGradient(stops: [.init(color: Theme.bg.opacity(0), location: 0), .init(color: Theme.bg.opacity(0.92), location: 0.55)],
+                           startPoint: .top, endPoint: .bottom)
+                .padding(.top, -28)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -304,7 +312,7 @@ struct OpportunitiesView: View {
             .overlay { stateOverlay }
             .safeAreaInset(edge: .top, spacing: 0) { if !store.items.isEmpty { filters } }
             .navigationTitle("Příležitosti")
-            .searchable(text: $store.query, prompt: "Firma, role, stack…")
+            .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Firma, role, stack…")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
